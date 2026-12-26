@@ -108,7 +108,13 @@ struct ProcessRunner: CommandRunning {
             }
             var descriptors = [pollfd(fd: outFD, events: Int16(POLLIN | POLLHUP), revents: 0),
                                pollfd(fd: errFD, events: Int16(POLLIN | POLLHUP), revents: 0)]
-            _ = poll(&descriptors, nfds_t(descriptors.count), 10)
+            // Pipe readiness wakes poll immediately; quiet helpers need no
+            // 100 Hz polling. Keep the short reap check if both streams close
+            // before the child exits, and never wait beyond its deadline.
+            let remaining = max(0, deadline - ProcessInfo.processInfo.systemUptime)
+            let cap = outFD < 0 && errFD < 0 ? 10 : 100
+            let pollMilliseconds = Int32(min(Double(cap), (remaining * 1_000).rounded(.up)))
+            _ = poll(&descriptors, nfds_t(descriptors.count), pollMilliseconds)
         }
         if outFD >= 0 { close(outFD) }
         if errFD >= 0 { close(errFD) }
